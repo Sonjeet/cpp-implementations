@@ -194,3 +194,57 @@ TEST(sptr, compile_time_constraints) {
     static_assert(!std::is_assignable_v<dev::shared_ptr<Derived>&,
                                         const dev::shared_ptr<Base>&>);
 }
+
+TEST(wptr, default_wptr) {
+    dev::weak_ptr<Tracked> empty{};
+    EXPECT_EQ(empty.use_count(), 0);
+    EXPECT_TRUE(empty.expired());
+
+    dev::shared_ptr<Tracked> empty_shared{};
+    dev::weak_ptr<Tracked> empty_weak_from_shared{empty_shared};
+
+    EXPECT_EQ(empty_shared, nullptr);
+    EXPECT_EQ(empty_weak_from_shared.use_count(), 0);
+    EXPECT_TRUE(empty_weak_from_shared.expired());
+    EXPECT_EQ(Tracked::live_, 0);
+}
+
+TEST(wptr, weak_ptr_will_not_own_ptr) {
+    {
+        dev::shared_ptr<Tracked> sptr{new Tracked()};
+        dev::weak_ptr<Tracked> wptr{sptr};
+        EXPECT_EQ(sptr.use_count(), 1);
+        EXPECT_EQ(Tracked::live_, 1);
+    }
+}
+
+TEST(wptr, object_dies_while_wptr_persists) {
+    auto sptr = dev::make_shared<Tracked>();
+    dev::weak_ptr<Tracked> wptr{sptr};
+
+    EXPECT_EQ(Tracked::live_, 1);
+    sptr.reset();
+    EXPECT_EQ(Tracked::live_, 0);
+    EXPECT_TRUE(wptr.expired());
+    EXPECT_EQ(sptr.use_count(), wptr.use_count());
+
+    auto empty_sptr = wptr.lock();
+    EXPECT_EQ(Tracked::live_, 0);
+    EXPECT_EQ(empty_sptr, nullptr);
+}
+
+TEST(wptr, weak_ptr_lock) {
+    auto sptr = dev::make_shared<Tracked>();
+    dev::weak_ptr<Tracked> wptr{sptr};
+    auto sptr_copy = wptr.lock();
+
+    EXPECT_EQ(Tracked::live_, 1);
+    EXPECT_EQ(sptr.use_count(), 2);
+    EXPECT_EQ(sptr.use_count(), wptr.use_count());
+    EXPECT_EQ(sptr.use_count(), sptr_copy.use_count());
+    sptr.reset();
+    EXPECT_EQ(Tracked::live_, 1);
+    EXPECT_EQ(sptr.use_count(), 0);
+    EXPECT_EQ(sptr_copy.use_count(), wptr.use_count());
+    EXPECT_EQ(sptr_copy.use_count(), 1);
+}
