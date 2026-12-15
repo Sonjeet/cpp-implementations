@@ -1,6 +1,6 @@
 #pragma once
 
-// #include <exception>
+#include <algorithm>
 #include <cassert>
 #include <cstddef>
 #include <format>
@@ -14,16 +14,6 @@ namespace dev {
 
 template <typename T, typename Allocator = std::allocator<T>> class vector {
 public:
-    // todo
-    // iterator
-    // const iterator
-    // reverse_iterator
-    // const_reverse_iterator
-    // reference
-    // const reference
-    // pointer
-    // const_pointer
-    // value_type
     using value_type = T;
     using reference = value_type&;
     using pointer = T*;
@@ -80,6 +70,8 @@ vector( InputIt first, InputIt last,
         }
     }
 
+    ~vector() noexcept { release(); }
+
     Allocator get_allocator() const { return alloc_; }
 
     // element access
@@ -126,46 +118,152 @@ vector( InputIt first, InputIt last,
     std::size_t capacity() const { return capacity_; }
 
     std::size_t size() const { return size_; }
+    iterator insert(const_iterator pos, const T& value) {
 
-    // modifier methods
-    // ->push_back
-    // ->emplace_back
-    // ->emplace_at
-    // ->insert
-    // ->erase
-    // ->shrink_to_fit
-    // ->reserve
-    // ->pop_back
-    // ->swap
-    /*
-     * thinking about push back:
-     * we just have to check if there's enough capacity - if yes, then construct
-     * at next slot, otherwise need to reallocate
-     *
-     * reallocate - should guarantee preservation of existing state in case of
-     * failure reallocate at high-level is: 1) reserve new memory, 2) move (not
-     * copy.. but copy if not noexcept?) old contents into new 3) replace
-     * existing state with the new state which has more capacity and the data
-     * from before with the new data appended
-     *
-     * insert - different logic
-     * if inserting at next empty slot then we can just emplace back
-     * if not then preserve left hand side elements
-     * what happens to rhs?
-     * we basically have the following choice. if we have capacity just move
-     * everything one over to the right (shift / relocate) if not enough
-     * capacity then we must reallocate, move lhs, new elem, and then rhs
-     *
-     * similar logic for insert would probs happen for emplace_at?
-     *
-     * common logics:
-     * reallocate - reserve new memory, grow capacity, relocate data into the
-     * new slots shrink_to_fit - reallocate push_back - construct or reallocate
-     * followed by construct emplace_back - like push_back insert - like push
-     * back, otherwise,
-     * ..reallocate, grow capacity, relocate lhs, insert new elem, relocate rhs
-     *
-     * */
+        const auto pos_idx = static_cast<std::size_t>(pos - data_);
+        if (size_ < capacity_) {
+            shift_insert_one(pos_idx, value);
+        } else {
+            shift_realloc_one(pos_idx, value);
+        }
+
+        size_++;
+        return data_ + pos_idx;
+    }
+
+    iterator insert(const_iterator pos, T&& value) {
+        const auto pos_idx = static_cast<std::size_t>(pos - data_);
+        if (size_ < capacity_) {
+            shift_insert_one(pos_idx, std::move(value));
+        } else {
+            shift_realloc_one(pos_idx, std::move(value));
+        }
+
+        size_++;
+        return data_ + pos_idx;
+    }
+
+    iterator insert(const_iterator pos, std::size_t count,
+                    const_reference value) {
+        const auto pos_idx = static_cast<std::size_t>(pos - data_);
+        if (size_ + count < capacity_) {
+            shift_insert(pos_idx, count, value);
+        } else {
+            shift_realloc(pos_idx, count, value);
+        }
+
+        size_ += count;
+        return data_ + pos_idx;
+    }
+
+    iterator insert(const_iterator pos, std::initializer_list<T> ilist);
+    template <typename InputIt>
+    iterator insert(const iterator pos, InputIt first, InputIt last);
+
+    template <typename... Args>
+    iterator emplace(const_iterator pos, Args&&... args) {
+        return insert(pos, std::forward<Args>(args)...);
+    }
+
+    void reserve(std::size_t new_cap) {
+        if (new_cap <= capacity())
+            return;
+
+        auto new_buffer = reallocate(data_, new_cap);
+        replace_buffer(new_buffer, new_cap);
+    }
+
+    void resize(std::size_t count) {
+        if (count == size_)
+            return;
+        if (count < size_) {
+            destroy_range(data_ + count, data_ + size_);
+            size_ -= count;
+        } else {
+            insert(begin() + size_, count - size_, T{});
+        }
+    }
+
+    void shrink_to_fit() {
+        if (empty() || capacity_ == size_)
+            return;
+
+        auto* new_buffer = reallocate(data_, size_);
+        replace_buffer(new_buffer, size_);
+    }
+
+    void resize(std::size_t count, const_reference value) {
+        if (count == size_)
+            return;
+        if (count < size_) {
+            destroy_range(data_ + count, data_ + size_);
+            size_ -= count;
+        } else {
+            insert(begin() + size_, count - size_, value);
+        }
+    }
+
+    // erase - what would the logic be
+    // we take in a iterator and remove the element at that idx
+    // then things need to the right of that idx need to be shifted left
+    // can just do buff[i] = buff[i+1]
+    // or i+count for how many were removed
+    iterator erase(iterator pos) {
+        if (empty())
+            return pos;
+
+        auto pos_idx = static_cast<std::size_t>(pos - data_);
+        // iterate until we are at last-1?
+        // can destroy element at last-1
+        // update size
+        for (auto i = pos_idx; i < size_ - 1; i++) {
+            data_[i] = data_[i + 1];
+        }
+        destroy(data_ + --size_);
+        return pos;
+    }
+
+    iterator erase(iterator first, iterator last) {
+        if (empty())
+            return first;
+
+        /*
+         * we have a range to destroy (first, last]
+         * essentially, move stuff right to left right?
+         * e.g. element at idx, replaced by element at:
+         * what is last - first? e.g.  [1,2,3(first), 4, 5(last), 6]
+         * [1,2,5,6]
+         * to index 2 holding -> 5 - we have shifted 2 across
+         * delta between last and first would be 4-2 = 2
+         * we want to shift by delta = last - first
+         * idx + ()
+         * iterate until term case:
+         * where termination should happen when we reach size_ - delta'th idx
+         * from delta'th idx onwards, we destroy the elemnts
+         * */
+
+        const auto starting_pos = static_cast<std::size_t>(first - data_);
+        const auto count = last - first;
+        // iterate until we are at last-1?
+        //
+        // can destroy element at last-1
+        // update size
+        for (auto i = starting_pos; i < size_ - count; i++) {
+            data_[i] = data_[i + count];
+        }
+
+        destroy_range(first, last);
+        size_ -= count;
+        return first;
+    }
+
+    void pop_back() {
+        // think we can just destroy
+        // reduce size
+        assert(!empty());
+        destroy(data_ + --size_);
+    }
+
     void push_back(const T& value) { emplace_back(value); }
 
     void push_back(T&& value) { emplace_back(std::move(value)); }
@@ -183,6 +281,11 @@ vector( InputIt first, InputIt last,
     }
 
 private:
+    void release() noexcept {
+        destroy_range(data_, data_ + size_);
+        deallocate(data_, capacity_);
+    }
+
     // allocator helpers
     pointer allocate(std::size_t n) {
         return allocator_traits::allocate(alloc_, n);
@@ -190,12 +293,26 @@ private:
     void deallocate(pointer slot, std::size_t n) {
         allocator_traits::deallocate(alloc_, slot, n);
     }
+
+    template <typename... Args>
+    void construct_n(pointer slot, std::size_t count, const_reference value) {
+        std::size_t constructed = 0;
+        try {
+            for (std::ptrdiff_t i = 0; i < count; i++, constructed++) {
+                construct(slot + i, value);
+            }
+        } catch (...) {
+            destroy_range(slot, slot + constructed);
+            throw;
+        }
+    }
+
     template <typename... Args> void construct(pointer slot, Args&&... args) {
         allocator_traits::construct(alloc_, slot, std::forward<Args>(args)...);
     }
     void destroy(pointer slot) { allocator_traits::destroy(alloc_, slot); }
     void destroy_range(pointer first, pointer last) noexcept {
-        assert(first < last);
+        assert(first <= last);
         auto curr = first;
         while (curr != last) {
             destroy(curr++);
@@ -217,30 +334,148 @@ private:
 
         return new_buffer;
     }
-    void relocate(pointer first, pointer last, pointer new_buffer) {
+    void relocate(pointer first, pointer last, pointer slot) {
         int number_of_relocations = 0;
-
+        const std::ptrdiff_t size = last - first;
         try {
-            const auto size = last - first;
             for (std::ptrdiff_t i = 0; i < size; i++) {
-                construct(new_buffer + i, std::move_if_noexcept(*(first + i)));
+                construct(slot + i, std::move_if_noexcept(*(first + i)));
                 number_of_relocations++;
             }
 
         } catch (...) {
             // destroy the data that got constructed
-            destroy_range(new_buffer, new_buffer + number_of_relocations);
+            destroy_range(slot, slot + number_of_relocations);
             throw;
         }
     }
-    void replace_buffer(pointer new_buffer, std::size_t new_cap) {
+    void replace_buffer(pointer new_buffer, std::size_t new_cap) noexcept {
         // defstroy old content
         // deallocate old buffer
         // replace
-        destroy_range(data_, data_ + size_);
-        deallocate(data_, capacity_);
+        if (data_) {
+            destroy_range(data_, data_ + size_);
+            deallocate(data_, capacity_);
+        }
         data_ = new_buffer;
         capacity_ = new_cap;
+    }
+
+    template <typename... Args>
+    void shift_realloc_one(std::size_t pos, Args&&... args) {
+        // logic:
+        // the new_cap should be able to handle count elems + curr cap
+        auto new_cap = grow_capacity();
+        auto new_buffer = allocate(new_cap);
+
+        bool inserted_new_val = false;
+        bool inserted_lhs = false;
+
+        try {
+            // potential candidate for multiple insertion
+            construct(new_buffer + pos, std::forward<Args>(args)...);
+            inserted_new_val = true;
+
+            relocate(data_, data_ + pos, new_buffer);
+            inserted_lhs = true;
+
+            relocate(data_ + pos, data_ + size_, new_buffer + pos + 1);
+        } catch (...) {
+            if (inserted_new_val) {
+                destroy(new_buffer + pos);
+            }
+            if (inserted_lhs) {
+                destroy_range(new_buffer, new_buffer + pos);
+            }
+            deallocate(new_buffer, new_cap);
+            throw;
+        }
+
+        replace_buffer(new_buffer, new_cap);
+    }
+
+    template <typename... Args>
+    void shift_realloc(std::size_t pos, std::size_t count,
+                       const_reference value) {
+        // logic:
+        // the new_cap should be able to handle count elems + curr cap
+        std::size_t new_cap;
+        do {
+            new_cap = grow_capacity();
+        } while (new_cap < capacity_ + count);
+        assert(new_cap >= size_ + count);
+        auto new_buffer = allocate(new_cap);
+
+        bool inserted_new_val = false;
+        bool inserted_lhs = false;
+
+        try {
+            construct_n(new_buffer + pos, count, value);
+            inserted_new_val = true;
+
+            relocate(data_, data_ + pos, new_buffer);
+            inserted_lhs = true;
+
+            relocate(data_ + pos, data_ + size_, new_buffer + pos + count);
+        } catch (...) {
+            if (inserted_new_val) {
+                destroy_range(new_buffer + pos, new_buffer + pos + count);
+            }
+            if (inserted_lhs) {
+                destroy_range(new_buffer, new_buffer + pos);
+            }
+            deallocate(new_buffer, new_cap);
+            throw;
+        }
+
+        replace_buffer(new_buffer, new_cap);
+    }
+    template <typename... Args>
+    void shift_insert_one(std::size_t pos, Args&&... args) {
+        assert(size_ < capacity_);
+
+        if (pos == size_) {
+            construct(data_, std::forward<Args>(args)...);
+            return;
+        }
+
+        auto temp = T(std::forward<Args>(args)...);
+        construct(data_ + size_, std::move(data_[size_ - 1]));
+        for (auto i = size_ - 1; i > pos; i--) {
+            data_[i] = std::move(data_[i - 1]);
+        }
+        data_[pos] = std::move(temp);
+    }
+
+    template <typename... Args>
+    void shift_insert(std::size_t pos, std::size_t count, Args&&... args) {
+        assert(size_ + count <= capacity_ &&
+               "size should be less than total capacity");
+
+        // if pos is at size, then just construct the new val from this point
+        if (pos == size_) {
+            for (auto i = 0; i < count; i++) {
+                construct(data_ + pos + i, std::forward<Args>(args)...);
+            }
+            return;
+        }
+
+        // construct insertion data within the range of [size_, size + count -
+        // 1)
+        auto temp = value_type(std::forward<Args>(args)...);
+        for (auto i = size_ + count - 1; i >= size_; i--) {
+            construct(data_ + i, std::move_if_noexcept(data_[i - count]));
+        }
+
+        // does above work? idk
+        // [x,x,x,x,x,,x,-,-,-,-]
+        for (auto i = size_ - 1; i >= pos + count; i--) {
+            data_[i] = std::move_if_noexcept(data_[i - count]);
+        }
+
+        for (auto i = pos; i < pos + count; i++) {
+            data_[i] = temp;
+        }
     }
 
     [[no_unique_address]]

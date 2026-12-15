@@ -42,7 +42,7 @@ using Tracked = BasicTracked<true>;
 using TrackedNoExceptMove = BasicTracked<true>;
 using ThrowingTracked = BasicTracked<false>;
 
-class TrackedFixture : protected ::testing::Test {
+class TrackedFixture : public ::testing::Test {
 protected:
     void TearDown() override { Counts::reset(); }
 };
@@ -70,4 +70,204 @@ TEST(vector, push_back) {
     for (auto i = 0; i < 6; i++) {
         EXPECT_EQ(v[i], i + 1);
     }
+}
+
+TEST_F(TrackedFixture, push_back) {
+    dev::vector<Tracked> v;
+    v.push_back(Tracked(1));
+    v.push_back(Tracked(2));
+    v.push_back(Tracked(3));
+    EXPECT_EQ(v.size(), 3);
+    EXPECT_EQ(Counts::live_, 3);
+    for (auto i = 0; i < v.size(); i++) {
+        EXPECT_EQ(v[i].id_, i + 1);
+    }
+}
+
+TEST_F(TrackedFixture, emplace_back) {
+    dev::vector<Tracked> v;
+    v.emplace_back(1);
+    v.emplace_back(2);
+    v.emplace_back(3);
+    EXPECT_EQ(v.size(), 3);
+    EXPECT_EQ(Counts::live_, 3);
+    for (auto i = 0; i < v.size(); i++) {
+        EXPECT_EQ(v[i].id_, i + 1);
+    }
+}
+
+TEST_F(TrackedFixture, pop_back) {
+    dev::vector<Tracked> v;
+    v.push_back(1);
+    v.push_back(2);
+    v.push_back(3);
+    auto cap = v.capacity();
+    EXPECT_EQ(v.size(), 3);
+    v.pop_back();
+    EXPECT_EQ(v.size(), 2);
+    EXPECT_EQ(Counts::live_, 2);
+    for (auto i = 0; i < v.size(); i++) {
+        EXPECT_EQ(v[i].id_, i + 1);
+    }
+    v.pop_back();
+    v.pop_back();
+    EXPECT_EQ(v.size(), 0);
+    EXPECT_EQ(Counts::live_, 0);
+    EXPECT_EQ(v.capacity(), cap);
+}
+
+TEST_F(TrackedFixture, reserve) {
+    dev::vector<Tracked> v;
+    const std::size_t cap = 5;
+    v.reserve(cap);
+    EXPECT_EQ(v.size(), 0);
+    EXPECT_TRUE(v.empty());
+    EXPECT_EQ(v.capacity(), cap);
+    for (auto i = 0; i < cap; i++) {
+        v.emplace_back(i);
+    }
+    EXPECT_EQ(v.size(), cap);
+    for (auto i = 0; i < v.size(); i++) {
+        EXPECT_EQ(v[i].id_, i);
+    }
+    // vector's cap shouldn't grow until existing cap is ready to be exceeded
+    EXPECT_EQ(v.capacity(), cap);
+}
+
+TEST_F(TrackedFixture, insert) {
+    dev::vector<Tracked> v;
+    v.reserve(5);
+    v.push_back(Tracked(1));
+    v.push_back(Tracked(2));
+    v.push_back(Tracked(3));
+    EXPECT_EQ(v.size(), 3);
+    EXPECT_EQ(Counts::live_, 3);
+
+    auto insert_it = v.begin() + 1;
+    auto obj = Tracked(4);
+    v.insert(v.end() - 2, obj);
+
+    EXPECT_EQ(v.size(), 4);
+    EXPECT_EQ(Counts::live_, 5);
+    v.insert(v.end() - 2, obj);
+    v.insert(v.end() - 2, obj);
+    v.insert(v.end() - 2, obj);
+    v.insert(v.end() - 2, obj);
+    v.insert(v.end() - 2, obj);
+}
+
+TEST_F(TrackedFixture, insert_count_values) {
+    dev::vector<Tracked> v;
+    v.reserve(5);
+    v.push_back(Tracked(1));
+    v.push_back(Tracked(2));
+    v.push_back(Tracked(3));
+    EXPECT_EQ(v.size(), 3);
+    EXPECT_EQ(Counts::live_, 3);
+
+    auto insert_it = v.begin() + 1;
+    auto obj = Tracked(4);
+    v.insert(insert_it, 2, obj);
+    EXPECT_EQ(v.size(), 5);
+    EXPECT_EQ(v.capacity(), 10);
+
+    // the 5 in the vector plus the variable obj
+    EXPECT_EQ(Counts::live_, 6);
+
+    EXPECT_EQ(v[0].id_, 1);
+    EXPECT_EQ(v[1].id_, 4);
+    EXPECT_EQ(v[2].id_, 4);
+    EXPECT_EQ(v[3].id_, 2);
+    EXPECT_EQ(v[4].id_, 3);
+}
+
+TEST_F(TrackedFixture, resize_to_smaller_container) {
+    dev::vector<int> v{{1, 2, 3, 4}};
+
+    EXPECT_EQ(v.size(), 4);
+    v.resize(2);
+    EXPECT_EQ(v.size(), 2);
+}
+
+TEST_F(TrackedFixture, resize_to_bigger_container_with_default_vals) {
+    dev::vector<int> v{{1, 2, 3, 4}};
+
+    EXPECT_EQ(v.size(), 4);
+    v.resize(7);
+    EXPECT_EQ(v.size(), 7);
+    for (auto i = 0; i < 4; i++) {
+        EXPECT_EQ(v[i], i + 1);
+    }
+    for (auto i = 4; i < v.size(); i++) {
+        EXPECT_EQ(v[i], 0);
+    }
+}
+TEST_F(TrackedFixture, resize_to_bigger_container_with_args) {
+    dev::vector<int> v{{1, 2, 3, 4}};
+
+    EXPECT_EQ(v.size(), 4);
+    v.resize(7, 10);
+    EXPECT_EQ(v.size(), 7);
+    for (auto i = 0; i < 4; i++) {
+        EXPECT_EQ(v[i], i + 1);
+    }
+    for (auto i = 4; i < v.size(); i++) {
+        EXPECT_EQ(v[i], 10);
+    }
+}
+
+TEST_F(TrackedFixture, shrink_to_fit) {
+    dev::vector<Tracked> v;
+    v.reserve(10);
+    v.emplace_back(1);
+    v.emplace_back(2);
+    v.emplace_back(3);
+    EXPECT_EQ(v.size(), 3);
+    EXPECT_EQ(v.capacity(), 10);
+    EXPECT_EQ(Counts::live_, 3);
+    v.shrink_to_fit();
+    EXPECT_EQ(v.size(), 3);
+    EXPECT_EQ(v.capacity(), 3);
+    EXPECT_EQ(Counts::live_, 3);
+
+    for (auto i = 0; i < v.size(); i++) {
+        EXPECT_EQ(v[i].id_, i + 1);
+    }
+}
+
+TEST_F(TrackedFixture, erase_single) {
+    dev::vector<Tracked> v;
+    v.reserve(5);
+    v.emplace_back(1);
+    v.emplace_back(2);
+    v.emplace_back(3);
+    EXPECT_EQ(Counts::live_, 3);
+    EXPECT_EQ(v.size(), 3);
+
+    auto it = v.erase(v.begin() + 1);
+    EXPECT_EQ(Counts::live_, 2);
+    EXPECT_EQ(v.size(), 2);
+    EXPECT_EQ(it->id_, 3);
+    EXPECT_EQ(v.begin()->id_, 1);
+}
+
+TEST_F(TrackedFixture, erase_multiple) {
+    dev::vector<Tracked> v;
+    v.reserve(5);
+    v.emplace_back(1);
+    v.emplace_back(2);
+    v.emplace_back(3);
+    v.emplace_back(4);
+    v.emplace_back(5);
+    EXPECT_EQ(Counts::live_, 5);
+    EXPECT_EQ(v.size(), 5);
+
+    auto first = v.begin() + 1;
+    auto last = v.begin() + 3;
+    auto it = v.erase(first, last);
+    EXPECT_EQ(Counts::live_, 3);
+    EXPECT_EQ(v.size(), 3);
+    EXPECT_EQ(v[0].id_, 1);
+    EXPECT_EQ(v[1].id_, 4);
+    EXPECT_EQ(v[2].id_, 5);
 }
