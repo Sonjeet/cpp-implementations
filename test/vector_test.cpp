@@ -1,145 +1,285 @@
 #include "vector.h"
 #include <gtest/gtest.h>
-#include <string>
+#include <optional>
 
-TEST(vector_test, construct_and_prefill) {
-    dev::vector<int> vec(10, 1);
-    EXPECT_EQ(vec.size(), 10);
-    EXPECT_EQ(vec.capacity(), 10);
-    for (auto i = 0; i < 10; i++) {
-        EXPECT_EQ(vec[i], 1);
+struct Counts {
+    std::optional<int> t;
+    static inline int live_ = 0;
+    static inline int copied_ = 0;
+    static inline int moved_ = 0;
+    static void reset() { live_ = copied_ = moved_ = 0; }
+};
+
+template <bool NoExceptMove> struct BasicTracked {
+    int id_{-1};
+    BasicTracked(int id) : id_(id) { ++Counts::live_; }
+    BasicTracked(const BasicTracked& other) {
+        id_ = other.id_;
+        ++Counts::live_;
+        ++Counts::copied_;
+    }
+    BasicTracked(BasicTracked&& other) noexcept(NoExceptMove) : id_(other.id_) {
+        other.id_ = -1;
+        ++Counts::live_;
+        ++Counts::moved_;
+    }
+
+    ~BasicTracked() { --Counts::live_; }
+
+    BasicTracked& operator=(const BasicTracked& other) {
+        id_ = other.id_;
+        ++Counts::copied_;
+        return *this;
+    }
+
+    BasicTracked& operator=(BasicTracked&& other) {
+        id_ = other.id_;
+        other.id_ = -1;
+        ++Counts::moved_;
+        return *this;
+    }
+};
+
+using Tracked = BasicTracked<true>;
+using TrackedNoExceptMove = BasicTracked<true>;
+using ThrowingTracked = BasicTracked<false>;
+
+class TrackedFixture : public ::testing::Test {
+protected:
+    void TearDown() override { Counts::reset(); }
+};
+
+TEST_F(TrackedFixture, vector_frees_memory) {
+    {
+        dev::vector<Tracked> v{
+            {Tracked(1), Tracked(2), Tracked(3), Tracked(4)}};
+        EXPECT_EQ(v.size(), 4);
+        EXPECT_EQ(Counts::live_, 4);
+    }
+    EXPECT_EQ(Counts::live_, 0);
+}
+
+TEST(vector, empty_vector) {
+    dev::vector<Tracked> v;
+    EXPECT_EQ(v.data(), nullptr);
+    EXPECT_EQ(Counts::live_, 0);
+    EXPECT_TRUE(v.empty());
+}
+
+TEST(vector, vector_from_init_list) {
+    dev::vector<int> v{{1, 2, 3, 4, 5}};
+    EXPECT_EQ(v.size(), 5);
+    EXPECT_EQ(v.capacity(), 5);
+    for (auto i = 0; i < v.size(); i++) {
+        EXPECT_EQ(v[i], i + 1);
     }
 }
 
-TEST(vector_test, construct_empty_vector_with_reserved_cap) {
-    dev::vector<int> vec(10);
-    EXPECT_EQ(vec.size(), 0);
-    EXPECT_EQ(vec.capacity(), 10);
-}
-
-TEST(vector_test, construct_with_init_list) {
-    std::initializer_list<int> init = {1, 2, 3, 4, 5};
-    dev::vector<int> vec(init);
-    EXPECT_EQ(vec.size(), init.size());
-    EXPECT_EQ(vec.capacity(), init.size());
-    for (auto i = 0; i < 5; i++) {
-        EXPECT_EQ(vec[i], init.begin()[i]);
+TEST(vector, push_back) {
+    dev::vector<int> v{{1, 2, 3, 4, 5}};
+    v.push_back(6);
+    EXPECT_EQ(v.size(), 6);
+    for (auto i = 0; i < 6; i++) {
+        EXPECT_EQ(v[i], i + 1);
     }
 }
 
-TEST(vector_test, copy_constructor) {
-    dev::vector<int> other{{1, 2, 3, 4, 5}};
-    dev::vector<int> vec{other};
-
-    EXPECT_EQ(vec.size(), other.size());
-    EXPECT_EQ(vec.capacity(), other.size());
-    for (auto i = 0; i < 5; i++) {
-        EXPECT_EQ(vec[i], other[i]);
+TEST_F(TrackedFixture, push_back) {
+    dev::vector<Tracked> v;
+    v.push_back(Tracked(1));
+    v.push_back(Tracked(2));
+    v.push_back(Tracked(3));
+    EXPECT_EQ(v.size(), 3);
+    EXPECT_EQ(Counts::live_, 3);
+    for (auto i = 0; i < v.size(); i++) {
+        EXPECT_EQ(v[i].id_, i + 1);
     }
 }
 
-TEST(vector_test, move_constructor) {
-    std::initializer_list<int> init{1, 2, 3, 4, 5};
-    dev::vector<int> other{};
-    auto size = other.size();
-    auto cap = other.capacity();
-    dev::vector<int> vec{std::move(other)};
-    EXPECT_EQ(vec.size(), size);
-    EXPECT_EQ(vec.capacity(), cap);
-    for (auto i = 0; i < vec.size(); i++) {
-        EXPECT_EQ(vec[i], init.begin()[i]);
+TEST_F(TrackedFixture, emplace_back) {
+    dev::vector<Tracked> v;
+    v.emplace_back(1);
+    v.emplace_back(2);
+    v.emplace_back(3);
+    EXPECT_EQ(v.size(), 3);
+    EXPECT_EQ(Counts::live_, 3);
+    for (auto i = 0; i < v.size(); i++) {
+        EXPECT_EQ(v[i].id_, i + 1);
     }
-    EXPECT_EQ(other.size(), 0);
-    EXPECT_EQ(other.capacity(), 0);
-    EXPECT_EQ(other.data(), nullptr);
 }
 
-TEST(vector_test, indexing_operations) {
-    dev::vector<int> vec{{1, 2, 3, 4, 5}};
-    EXPECT_EQ(vec.at(0), 1);
-    EXPECT_EQ(vec.at(1), 2);
-    EXPECT_EQ(vec.at(2), 3);
-    EXPECT_EQ(vec.at(3), 4);
-    EXPECT_EQ(vec.at(4), 5);
-    EXPECT_EQ(vec[0], 1);
-    EXPECT_EQ(vec[1], 2);
-    EXPECT_EQ(vec[2], 3);
-    EXPECT_EQ(vec[3], 4);
-    EXPECT_EQ(vec[4], 5);
-    EXPECT_EQ(vec.front(), 1);
-    EXPECT_EQ(vec.back(), 5);
-}
-
-TEST(vector_test, emplace_back) {
-    using Person = std::pair<std::string, int>;
-    Person p{"Sonj", 28};
-    Person v{"vana", 80};
-    dev::vector<Person> vec = {p, p, p, p, p};
-
-    EXPECT_EQ(vec.size(), 5);
-    vec.emplace_back("vana", 80);
-    EXPECT_EQ(vec.size(), 6);
-    for (auto i = 0; i < vec.size() - 1; i++) {
-        EXPECT_EQ(vec[i], p);
+TEST_F(TrackedFixture, pop_back) {
+    dev::vector<Tracked> v;
+    v.push_back(1);
+    v.push_back(2);
+    v.push_back(3);
+    auto cap = v.capacity();
+    EXPECT_EQ(v.size(), 3);
+    v.pop_back();
+    EXPECT_EQ(v.size(), 2);
+    EXPECT_EQ(Counts::live_, 2);
+    for (auto i = 0; i < v.size(); i++) {
+        EXPECT_EQ(v[i].id_, i + 1);
     }
-    EXPECT_EQ(vec[5], vec.back());
-    EXPECT_EQ(vec.back(), v);
+    v.pop_back();
+    v.pop_back();
+    EXPECT_EQ(v.size(), 0);
+    EXPECT_EQ(Counts::live_, 0);
+    EXPECT_EQ(v.capacity(), cap);
 }
 
-TEST(vector_test, push_back) {
-    using Person = std::pair<std::string, int>;
-    Person p{"Sonj", 28};
-    Person v{"vana", 80};
-    dev::vector<Person> vec = {p, p, p, p, p};
-
-    EXPECT_EQ(vec.size(), 5);
-    vec.push_back(v);
-    EXPECT_EQ(vec.size(), 6);
-    for (auto i = 0; i < vec.size() - 1; i++) {
-        EXPECT_EQ(vec[i], p);
+TEST_F(TrackedFixture, reserve) {
+    dev::vector<Tracked> v;
+    const std::size_t cap = 5;
+    v.reserve(cap);
+    EXPECT_EQ(v.size(), 0);
+    EXPECT_TRUE(v.empty());
+    EXPECT_EQ(v.capacity(), cap);
+    for (auto i = 0; i < cap; i++) {
+        v.emplace_back(i);
     }
-    EXPECT_EQ(vec[5], vec.back());
-    EXPECT_EQ(vec.back(), v);
-}
-
-TEST(vector_test, shrink_to_fit) {
-    dev::vector<int> vec;
-    for (const auto& val : {1, 2, 3, 4, 5}) {
-        vec.push_back(val);
+    EXPECT_EQ(v.size(), cap);
+    for (auto i = 0; i < v.size(); i++) {
+        EXPECT_EQ(v[i].id_, i);
     }
-    EXPECT_EQ(vec.capacity(), 8);
-    vec.shrink_to_fit();
-    EXPECT_EQ(vec.capacity(), 5);
+    // vector's cap shouldn't grow until existing cap is ready to be exceeded
+    EXPECT_EQ(v.capacity(), cap);
 }
 
-TEST(vector_test, resize_to_smaller_count) {
-    dev::vector<int> vec{{1, 2, 3, 4, 5, 6}};
-    auto old_cap = vec.capacity();
-    vec.resize(2);
-    EXPECT_EQ(vec.size(), 2);
-    EXPECT_EQ(vec.capacity(), old_cap);
-    EXPECT_EQ(vec[0], 1);
-    EXPECT_EQ(vec[1], 2);
+TEST_F(TrackedFixture, insert) {
+    dev::vector<Tracked> v;
+    v.reserve(5);
+    v.push_back(Tracked(1));
+    v.push_back(Tracked(2));
+    v.push_back(Tracked(3));
+    EXPECT_EQ(v.size(), 3);
+    EXPECT_EQ(Counts::live_, 3);
+
+    auto insert_it = v.begin() + 1;
+    auto obj = Tracked(4);
+    v.insert(v.end() - 2, obj);
+
+    EXPECT_EQ(v.size(), 4);
+    EXPECT_EQ(Counts::live_, 5);
+    v.insert(v.end() - 2, obj);
+    v.insert(v.end() - 2, obj);
+    v.insert(v.end() - 2, obj);
+    v.insert(v.end() - 2, obj);
+    v.insert(v.end() - 2, obj);
 }
-TEST(vector_test, resize_to_larger_cap_with_prefill_default_vals) {
-    dev::vector<int> vec{{1, 2}};
-    vec.resize(5);
-    EXPECT_EQ(vec.capacity(), 5);
-    EXPECT_EQ(vec.size(), 5);
-    EXPECT_EQ(vec[0], 1);
-    EXPECT_EQ(vec[1], 2);
-    EXPECT_EQ(vec[2], 0);
-    EXPECT_EQ(vec[3], 0);
-    EXPECT_EQ(vec[4], 0);
+
+TEST_F(TrackedFixture, insert_count_values) {
+    dev::vector<Tracked> v;
+    v.reserve(5);
+    v.push_back(Tracked(1));
+    v.push_back(Tracked(2));
+    v.push_back(Tracked(3));
+    EXPECT_EQ(v.size(), 3);
+    EXPECT_EQ(Counts::live_, 3);
+
+    auto insert_it = v.begin() + 1;
+    auto obj = Tracked(4);
+    v.insert(insert_it, 2, obj);
+    EXPECT_EQ(v.size(), 5);
+    EXPECT_EQ(v.capacity(), 10);
+
+    // the 5 in the vector plus the variable obj
+    EXPECT_EQ(Counts::live_, 6);
+
+    EXPECT_EQ(v[0].id_, 1);
+    EXPECT_EQ(v[1].id_, 4);
+    EXPECT_EQ(v[2].id_, 4);
+    EXPECT_EQ(v[3].id_, 2);
+    EXPECT_EQ(v[4].id_, 3);
 }
-TEST(vector_test, resize_to_larger_cap_with_prefill_vals) {
-    dev::vector<int> vec{{1, 2}};
-    vec.resize(5, 10);
-    EXPECT_EQ(vec.capacity(), 5);
-    EXPECT_EQ(vec.size(), 5);
-    EXPECT_EQ(vec[0], 1);
-    EXPECT_EQ(vec[1], 2);
-    EXPECT_EQ(vec[2], 10);
-    EXPECT_EQ(vec[3], 10);
-    EXPECT_EQ(vec[4], 10);
+
+TEST_F(TrackedFixture, resize_to_smaller_container) {
+    dev::vector<int> v{{1, 2, 3, 4}};
+
+    EXPECT_EQ(v.size(), 4);
+    v.resize(2);
+    EXPECT_EQ(v.size(), 2);
+}
+
+TEST_F(TrackedFixture, resize_to_bigger_container_with_default_vals) {
+    dev::vector<int> v{{1, 2, 3, 4}};
+
+    EXPECT_EQ(v.size(), 4);
+    v.resize(7);
+    EXPECT_EQ(v.size(), 7);
+    for (auto i = 0; i < 4; i++) {
+        EXPECT_EQ(v[i], i + 1);
+    }
+    for (auto i = 4; i < v.size(); i++) {
+        EXPECT_EQ(v[i], 0);
+    }
+}
+TEST_F(TrackedFixture, resize_to_bigger_container_with_args) {
+    dev::vector<int> v{{1, 2, 3, 4}};
+
+    EXPECT_EQ(v.size(), 4);
+    v.resize(7, 10);
+    EXPECT_EQ(v.size(), 7);
+    for (auto i = 0; i < 4; i++) {
+        EXPECT_EQ(v[i], i + 1);
+    }
+    for (auto i = 4; i < v.size(); i++) {
+        EXPECT_EQ(v[i], 10);
+    }
+}
+
+TEST_F(TrackedFixture, shrink_to_fit) {
+    dev::vector<Tracked> v;
+    v.reserve(10);
+    v.emplace_back(1);
+    v.emplace_back(2);
+    v.emplace_back(3);
+    EXPECT_EQ(v.size(), 3);
+    EXPECT_EQ(v.capacity(), 10);
+    EXPECT_EQ(Counts::live_, 3);
+    v.shrink_to_fit();
+    EXPECT_EQ(v.size(), 3);
+    EXPECT_EQ(v.capacity(), 3);
+    EXPECT_EQ(Counts::live_, 3);
+
+    for (auto i = 0; i < v.size(); i++) {
+        EXPECT_EQ(v[i].id_, i + 1);
+    }
+}
+
+TEST_F(TrackedFixture, erase_single) {
+    dev::vector<Tracked> v;
+    v.reserve(5);
+    v.emplace_back(1);
+    v.emplace_back(2);
+    v.emplace_back(3);
+    EXPECT_EQ(Counts::live_, 3);
+    EXPECT_EQ(v.size(), 3);
+
+    auto it = v.erase(v.begin() + 1);
+    EXPECT_EQ(Counts::live_, 2);
+    EXPECT_EQ(v.size(), 2);
+    EXPECT_EQ(it->id_, 3);
+    EXPECT_EQ(v.begin()->id_, 1);
+}
+
+TEST_F(TrackedFixture, erase_multiple) {
+    dev::vector<Tracked> v;
+    v.reserve(5);
+    v.emplace_back(1);
+    v.emplace_back(2);
+    v.emplace_back(3);
+    v.emplace_back(4);
+    v.emplace_back(5);
+    EXPECT_EQ(Counts::live_, 5);
+    EXPECT_EQ(v.size(), 5);
+
+    auto first = v.begin() + 1;
+    auto last = v.begin() + 3;
+    auto it = v.erase(first, last);
+    EXPECT_EQ(Counts::live_, 3);
+    EXPECT_EQ(v.size(), 3);
+    EXPECT_EQ(v[0].id_, 1);
+    EXPECT_EQ(v[1].id_, 4);
+    EXPECT_EQ(v[2].id_, 5);
 }

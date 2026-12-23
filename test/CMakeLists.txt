@@ -2,9 +2,10 @@ add_executable(unit_tests)
 
 set(TEST_SOURCES
     vector_test.cpp
-    unique_ptr_test.cpp)
+    unique_ptr_test.cpp
+    shared_ptr_test.cpp)
 
-set(DEBUG_TEST_SOURCES shared_ptr_test.cpp)
+set(DEBUG_TEST_SOURCES vector_test.cpp)
 
 find_package(GTest)
 target_sources(unit_tests PRIVATE ${DEBUG_TEST_SOURCES})
