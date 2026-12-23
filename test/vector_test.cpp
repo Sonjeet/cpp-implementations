@@ -1,7 +1,9 @@
 #include "vector.h"
 #include <gtest/gtest.h>
+#include <optional>
 
 struct Counts {
+    std::optional<int> t;
     static inline int live_ = 0;
     static inline int copied_ = 0;
     static inline int moved_ = 0;
@@ -46,6 +48,16 @@ class TrackedFixture : public ::testing::Test {
 protected:
     void TearDown() override { Counts::reset(); }
 };
+
+TEST_F(TrackedFixture, vector_frees_memory) {
+    {
+        dev::vector<Tracked> v{
+            {Tracked(1), Tracked(2), Tracked(3), Tracked(4)}};
+        EXPECT_EQ(v.size(), 4);
+        EXPECT_EQ(Counts::live_, 4);
+    }
+    EXPECT_EQ(Counts::live_, 0);
+}
 
 TEST(vector, empty_vector) {
     dev::vector<Tracked> v;

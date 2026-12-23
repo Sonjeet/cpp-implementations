@@ -8,19 +8,108 @@
 #include <iterator>
 #include <memory>
 #include <stdexcept>
+#include <type_traits>
 #include <utility>
 
 namespace dev {
+
+template <typename T, bool Const> class vector_iterator {
+    using element_type = std::conditional_t<Const, const T, T>;
+
+public:
+    using value_type = std::remove_cvref_t<T>;
+    using pointer = element_type*;
+    using reference = element_type&;
+    using difference_type = std::ptrdiff_t;
+    using iterator_category = std::random_access_iterator_tag;
+    using iterator_concept = std::contiguous_iterator_tag;
+
+    vector_iterator() = default;
+    explicit vector_iterator(pointer ptr) : ptr_(ptr) {}
+
+    template <bool OtherConst>
+        requires(Const && !OtherConst)
+    vector_iterator(const vector_iterator<T, OtherConst>& other)
+        : vector_iterator(other.get()) {}
+
+    pointer get() const noexcept { return ptr_; }
+
+    reference operator*() const noexcept { return *ptr_; }
+    pointer operator->() const noexcept { return ptr_; }
+    reference operator[](difference_type n) const noexcept { return ptr_[n]; }
+
+    vector_iterator& operator++() noexcept {
+        ++ptr_;
+        return *this;
+    }
+    vector_iterator operator++(int) noexcept {
+        auto temp = *this;
+        ++ptr_;
+        return temp;
+    }
+    vector_iterator& operator--() noexcept {
+        --ptr_;
+        return *this;
+    }
+    vector_iterator operator--(int) noexcept {
+        auto temp = *this;
+        --ptr_;
+        return temp;
+    }
+
+    vector_iterator& operator+=(difference_type n) noexcept {
+        ptr_ += n;
+        return *this;
+    }
+    vector_iterator& operator-=(difference_type n) noexcept {
+        ptr_ -= n;
+        return *this;
+    }
+
+    friend vector_iterator operator+(difference_type n,
+                                     vector_iterator it) noexcept {
+        return it += n;
+    }
+    friend vector_iterator operator+(vector_iterator it,
+                                     difference_type n) noexcept {
+        return it += n;
+    }
+    friend vector_iterator operator-(vector_iterator it,
+                                     difference_type n) noexcept {
+        return it -= n;
+    }
+
+    template <bool OtherConst>
+    bool
+    operator==(const vector_iterator<T, OtherConst>& other) const noexcept {
+        return ptr_ == other.get();
+    }
+
+    template <bool OtherConst>
+    std::strong_ordering
+    operator<=>(const vector_iterator<T, OtherConst>& other) const noexcept {
+        return ptr_ <=> other.get();
+    }
+
+    template <bool OtherConst>
+    difference_type
+    operator-(const vector_iterator<T, OtherConst>& other) const noexcept {
+        return ptr_ - other.get();
+    }
+
+private:
+    pointer ptr_{nullptr};
+};
 
 template <typename T, typename Allocator = std::allocator<T>> class vector {
 public:
     using value_type = T;
     using reference = value_type&;
     using pointer = T*;
-    using const_pointer = const pointer;
+    using const_pointer = const T*;
     using const_reference = const value_type&;
-    using iterator = pointer;
-    using const_iterator = const iterator;
+    using iterator = vector_iterator<value_type, false>;
+    using const_iterator = vector_iterator<value_type, true>;
     using allocator_traits = std::allocator_traits<Allocator>;
 
     vector(std::size_t count, const Allocator& allocator = Allocator())
@@ -106,11 +195,11 @@ vector( InputIt first, InputIt last,
 
     const pointer data() const { return data_; }
 
-    iterator begin() { return data_; }
-    const_iterator begin() const { return data_; }
+    iterator begin() { return iterator(data_); }
+    const_iterator begin() const { return const_iterator(data_); }
 
-    iterator end() { return data_ + size_; }
-    const_iterator end() const { return data_ + size_; }
+    iterator end() { return iterator(data_ + size_); }
+    const_iterator end() const { return const_iterator(data_ + size_); }
 
     // capacity
     bool empty() const { return size_ == 0; }
@@ -120,7 +209,7 @@ vector( InputIt first, InputIt last,
     std::size_t size() const { return size_; }
     iterator insert(const_iterator pos, const T& value) {
 
-        const auto pos_idx = static_cast<std::size_t>(pos - data_);
+        const auto pos_idx = static_cast<std::size_t>(pos - begin());
         if (size_ < capacity_) {
             shift_insert_one(pos_idx, value);
         } else {
@@ -128,11 +217,11 @@ vector( InputIt first, InputIt last,
         }
 
         size_++;
-        return data_ + pos_idx;
+        return begin() + pos_idx;
     }
 
     iterator insert(const_iterator pos, T&& value) {
-        const auto pos_idx = static_cast<std::size_t>(pos - data_);
+        const auto pos_idx = static_cast<std::size_t>(pos - begin());
         if (size_ < capacity_) {
             shift_insert_one(pos_idx, std::move(value));
         } else {
@@ -140,12 +229,12 @@ vector( InputIt first, InputIt last,
         }
 
         size_++;
-        return data_ + pos_idx;
+        return begin() + pos_idx;
     }
 
     iterator insert(const_iterator pos, std::size_t count,
                     const_reference value) {
-        const auto pos_idx = static_cast<std::size_t>(pos - data_);
+        const auto pos_idx = static_cast<std::size_t>(pos - begin());
         if (size_ + count < capacity_) {
             shift_insert(pos_idx, count, value);
         } else {
@@ -153,7 +242,7 @@ vector( InputIt first, InputIt last,
         }
 
         size_ += count;
-        return data_ + pos_idx;
+        return begin() + pos_idx;
     }
 
     iterator insert(const_iterator pos, std::initializer_list<T> ilist);
@@ -212,7 +301,7 @@ vector( InputIt first, InputIt last,
         if (empty())
             return pos;
 
-        auto pos_idx = static_cast<std::size_t>(pos - data_);
+        auto pos_idx = static_cast<std::size_t>(pos - begin());
         // iterate until we are at last-1?
         // can destroy element at last-1
         // update size
@@ -242,7 +331,7 @@ vector( InputIt first, InputIt last,
          * from delta'th idx onwards, we destroy the elemnts
          * */
 
-        const auto starting_pos = static_cast<std::size_t>(first - data_);
+        const auto starting_pos = static_cast<std::size_t>(first - begin());
         const auto count = last - first;
         // iterate until we are at last-1?
         //
@@ -252,7 +341,8 @@ vector( InputIt first, InputIt last,
             data_[i] = data_[i + count];
         }
 
-        destroy_range(first, last);
+        destroy_range(pointer_from_iterator(first),
+                      pointer_from_iterator(last));
         size_ -= count;
         return first;
     }
@@ -281,6 +371,15 @@ vector( InputIt first, InputIt last,
     }
 
 private:
+    pointer pointer_from_iterator(iterator it) const noexcept {
+        auto diff = it - begin();
+        return data_ + diff;
+    }
+    pointer pointer_from_iterator(const_iterator it) const noexcept {
+        auto diff = it - begin();
+        return data_ + diff;
+    }
+
     void release() noexcept {
         destroy_range(data_, data_ + size_);
         deallocate(data_, capacity_);
