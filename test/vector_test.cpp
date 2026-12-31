@@ -1,4 +1,5 @@
 #include "vector.h"
+#include <algorithm>
 #include <gtest/gtest.h>
 #include <optional>
 
@@ -282,4 +283,13 @@ TEST_F(TrackedFixture, erase_multiple) {
     EXPECT_EQ(v[0].id_, 1);
     EXPECT_EQ(v[1].id_, 4);
     EXPECT_EQ(v[2].id_, 5);
+}
+
+TEST_F(TrackedFixture, sort_with_iterators) {
+    auto vec = dev::vector<int>({4, 2, 3, 1, 5});
+    std::sort(vec.begin(), vec.end());
+    EXPECT_EQ(vec.size(), 5);
+    for (auto i = 0; i < 5; i++) {
+        EXPECT_EQ(vec[i], i + 1);
+    }
 }

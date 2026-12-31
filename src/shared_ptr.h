@@ -274,6 +274,8 @@ private:
     template <typename> friend class shared_ptr;
     template <typename> friend class weak_ptr;
 
+    // OMG CAN THIS NOT JUST BE:
+    // https://en.cppreference.com/cpp/utility/in_place ?? idk maybe.
     shared_ptr(detail::tag, pointer ptr, detail::ctrl_block_base* ctrl_block)
         : ptr_(ptr), ctrl_block_(ctrl_block) {}
 
